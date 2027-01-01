@@ -1,0 +1,113 @@
+/// The server around a site: one thread per core, each with its own listener on the same port.
+namespace red_https
+
+pub struct Config {
+    pub port: u16 = 8443,
+    /// Listen on every network interface, and not only for this computer.
+    pub public: bool = false,
+    /// Certificate chain and private key, in PEM.
+    pub cert: Vec<u8>,
+    pub key: Vec<u8>,
+    pub threads: u64 = 1,
+    /// Connections open at once, among all the threads. Each one uses a file descriptor.
+    pub connections: u64 = 4096,
+}
+
+pub enum Failed {
+    /// The port is in use, or needs more privileges.
+    Port,
+    /// The certificate or the key isn't valid, or they don't go together.
+    Certificate,
+    Network,
+}
+
+/// What one connection can ask, and for how long. Each wait has an end, so a slow or silent
+/// browser can't hold a connection forever.
+priv const LIMITS: http.Config = http.Config {
+    max_body: 0,
+    max_head: 16_384,
+    max_headers: 100,
+    idle_ms: 15_000,
+    read_progress_ms: 5_000,
+    write_ms: 120_000,
+}
+
+priv const ANY: u32 = 1
+priv const ROOT: u32 = 2
+
+/// Answers every request from `site`.
+pub layer OfSite(site: Site): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/", ROOT, http.BodyPlan.Discard)?
+        b.add_with_plan(.Get, "/*path", ANY, http.BodyPlan.Discard)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(site.answer(req))
+    }
+}
+
+priv fn open_tls(config: Config) -> tls.Server needs { tls.Tls } fails { tls.Error, tls.ServerConfigError } {
+    let identity = tls.ServerIdentity.from_pem(config.cert, config.key, [])?
+    tls.Tls.open_server(tls.ServerConfig { identities: [move identity], fallback: .Some(0), alpn: ["http/1.1"] })?
+}
+
+priv fn bind(config: Config, threads: u64) -> (http.BoundServer, http.ServerHandle) needs { std.sys.Net } fails { Failed } {
+    http.BoundServer.bind(http.ServerConfig {
+        addr: if config.public { 0 } else { http.LOOPBACK },
+        port: config.port,
+        reuseport: true,
+        config: LIMITS,
+        max_conns: std.num.max(config.connections / threads, 1),
+        handshake_timeout_ms: 10_000,
+    }) catch { _ => fail Failed.Port }
+}
+
+/// One thread: its TLS and its connections, until its handle stops it.
+priv fn run(site: Site, config: Config, move bound: http.BoundServer) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, tls.Tls } fails { Failed } {
+    let server = open_tls(config) catch { _ => { bound.close(); fail Failed.Certificate } }
+    provide { OfSite(site), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        bound.run_tls(move server) catch { _ => fail Failed.Network }
+    }
+}
+
+/// Serves `site` until the process is asked to stop, and then lets the answers on their way finish.
+pub fn serve(site: Site, config: Config) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Signals, std.tasks.Tasks, tls.Tls } fails { Failed } {
+    // The threads share the port, which would also let another server of this user share it.
+    let addr = if config.public { std.sys.SocketAddr.unspecified(config.port) } else { std.sys.SocketAddr.localhost(config.port) }
+    let probe = std.sys.Net.listen(addr, std.sys.ListenOptions {}) catch { _ => fail Failed.Port }
+    std.sys.Net.close_quiet(move probe)
+    // Before the threads, so that they all leave the signals to this one.
+    let signals = std.sys.Signals.open([.Term, .Int]) catch { _ => fail Failed.Network }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+
+    let threads = std.num.clamp(config.threads, 1, 64)
+    let servers = std.sync.Channel.new<http.BoundServer>(threads)
+    defer servers.close_drain({ move s => s.close() })
+    let handles: Vec<http.ServerHandle> = Vec.new_linear<http.ServerHandle>()
+    defer { Vec.drain_with<http.ServerHandle>(move handles) { move h => h.release() } }
+    for _ in 0..threads {
+        let (bound, handle) = bind(config, threads)?
+        handles.push_linear(move handle)
+        if (servers.try_send(move bound)) is .Err(e) {
+            match move e { .Full { item } | .Closed { item } => item.close() }
+        }
+    }
+    scope {
+        let all = fork {
+            std.tasks.for_n_bounded(threads, threads, { _ =>
+                let end: Result<(), Failed> = try {
+                    run(site, config, servers.recv() catch { _ => fail Failed.Network })?
+                }
+                // Whichever ends first stops the others.
+                for h in handles { h.shutdown() }
+                end
+            })
+        }
+        while !handles[0].is_stopping() {
+            if (std.sys.Signals.wait(signals, .Some(250_000_000)) ?? .None) is .Some(_) { break }
+        }
+        for h in handles { h.shutdown() }
+        for e in all.join_ok() { if e is .Err(why) { fail why } }
+    }
+}

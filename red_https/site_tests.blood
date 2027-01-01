@@ -1,0 +1,103 @@
+namespace red_https
+
+priv const PAGE: str = "<!DOCTYPE html><title>Hola</title>"
+
+priv fn sample() -> Site fails { Unfit } {
+    let s = Site.new()?
+    s.add("/index.html", std.bytes.of_str(PAGE))?
+    s.add("/docs/index.html", std.bytes.of_str("docs"))?
+    s.add("/año nuevo.txt", std.bytes.of_str("feliz"))?
+    let long = ""
+    for _ in 0..500 { long.push("body { color: green } ") }
+    s.add("/style.css", std.bytes.of_str(long))?
+    s.add("/pic.png", [0x89, 80, 78, 71])?
+    s
+}
+
+priv fn call(site: Site, req: http.TestReq) -> http.TestRes {
+    provide { OfSite(site) } { http.call_exchange(req) }
+}
+
+test "a file comes with its type and the security headers" {
+    let s = sample()?
+    let r = call(s, http.TestReq.get("/"))
+    assert r.status == 200 && r.body_text()? == PAGE
+    assert (r.content_type() ?? "") == "text/html; charset=utf-8"
+    assert (r.header("x-content-type-options") ?? "") == "nosniff"
+    assert (r.header("content-security-policy") ?? "") == CSP
+    assert !r.has_header("strict-transport-security")
+    assert call(s, http.TestReq.get("/index.html?v=3")).status == 200
+    assert (call(s, http.TestReq.get("/pic.png")).content_type() ?? "") == "image/png"
+    assert call(s, http.TestReq.get("/a%C3%B1o%20nuevo.txt")).body_text()? == "feliz"
+}
+
+test "strict asks for HTTPS from then on" {
+    let s = Site.new(CSP, true)?
+    s.add("/index.html", std.bytes.of_str(PAGE))?
+    assert call(s, http.TestReq.get("/")).has_header("strict-transport-security")
+    assert call(s, http.TestReq.get("/nothing")).has_header("strict-transport-security")
+}
+
+test "text goes compressed only to who takes it" {
+    let s = sample()?
+    let plain = call(s, http.TestReq.get("/style.css"))
+    assert !plain.has_header("content-encoding") && plain.body.len() == 11_000
+    assert (plain.header("vary") ?? "") == "Accept-Encoding"
+    let small = call(s, http.TestReq.get("/style.css").header("Accept-Encoding", "br;q=1.0, gzip;q=0.8"))
+    assert (small.header("content-encoding") ?? "") == "gzip" && small.body.len() < 500
+    assert std.compress.gzip.decompress(small.body, 20_000)? == plain.body
+    for no in ["br", "gzip;q=0", "*;q=0", "gzip;q=0, *"] {
+        assert !call(s, http.TestReq.get("/style.css").header("Accept-Encoding", no)).has_header("content-encoding")
+    }
+    assert !call(s, http.TestReq.get("/pic.png").header("Accept-Encoding", "gzip")).has_header("content-encoding")
+}
+
+test "what the browser already has isn't sent again" {
+    let s = sample()?
+    let etag = (call(s, http.TestReq.get("/style.css")).header("etag") ?? "").to_owned()
+    let again = call(s, http.TestReq.get("/style.css").header("If-None-Match", etag))
+    assert again.status == 304 && again.body.len() == 0 && (again.header("etag") ?? "") == etag
+    assert call(s, http.TestReq.get("/style.css").header("If-None-Match", "W/\"other\"")).status == 200
+    assert call(s, http.TestReq.get("/").header("If-None-Match", etag)).status == 200
+}
+
+test "HEAD answers the headers of GET" {
+    let s = sample()?
+    let r = call(s, http.TestReq.head("/style.css"))
+    assert r.status == 200 && r.body.len() == 0 && (r.header("content-length") ?? "") == "11000"
+}
+
+test "folders need their slash" {
+    let s = sample()?
+    let r = call(s, http.TestReq.get("/docs"))
+    assert r.status == 301 && (r.header("location") ?? "") == "/docs/"
+    assert call(s, http.TestReq.get("/docs/")).body_text()? == "docs"
+}
+
+test "nothing else is there" {
+    let s = sample()?
+    for path in ["/nothing", "/../etc/passwd", "/%2e%2e/etc/passwd", "/..%2f..%2fetc/passwd", "//etc/passwd", "/docs/../index.html", "/index.html/", "/index.html%00.png", "/INDEX.html"] {
+        let status = call(s, http.TestReq.get(path)).status
+        assert status == 404 || status == 400
+    }
+    assert call(s, http.TestReq.get("/%zz")).status == 400
+    for req in [http.TestReq.post("/"), http.TestReq.put("/style.css"), http.TestReq.delete("/nothing")] {
+        let r = call(s, req)
+        assert r.status == 405 && (r.header("allow") ?? "").contains("GET")
+        assert r.has_header("content-security-policy")
+    }
+}
+
+test "the site can bring its own 404 page" {
+    let s = sample()?
+    s.add("/404.html", std.bytes.of_str("perdido"))?
+    let r = call(s, http.TestReq.get("/nothing"))
+    assert r.status == 404 && r.body_text()? == "perdido" && (r.content_type() ?? "") == "text/html; charset=utf-8"
+}
+
+test "a private key, a huge file or a broken policy stop it" {
+    let s = Site.new()?
+    assert (try s.add("/key.txt", std.bytes.of_str("-----BEGIN EC PRIVATE KEY-----"))) is .Err(.PrivateKey { .. })
+    assert (try s.add("/big.bin", std.Vec.filled(MAX_FILE + 1, 0u8))) is .Err(.TooLarge { .. })
+    assert (try Site.new("default-src 'self'\r\nX: y")) is .Err(.BadPolicy)
+}

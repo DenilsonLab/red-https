@@ -1,0 +1,204 @@
+/// The files of a site, read once and kept in memory. A request can only reach what is here, so
+/// no path in it ever touches the disk.
+namespace red_https
+
+/// Larger files than this belong in another kind of server: each answer is copied whole.
+pub const MAX_FILE: u64 = 16 * 1024 * 1024
+/// Folders inside folders.
+priv const MAX_DEPTH: u64 = 32
+
+/// Only what the site itself serves, and nothing inline.
+pub const CSP: str = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+priv struct File {
+    kind: str,
+    /// Header lines of this file, ready to send.
+    headers: str,
+    etag: str,
+    body: Vec<u8>,
+    /// Empty when compressing doesn't help.
+    small: Vec<u8>,
+}
+
+pub struct Site {
+    priv files: Vec<File>,
+    /// From the path of a request, decoded, to its file.
+    priv paths: std.Map<str, u64>,
+    /// Folders with an index, without the final slash.
+    priv folders: std.Map<str, bool>,
+    /// Header lines of every answer.
+    priv common: str,
+    priv bytes: u64,
+}
+
+/// Why a folder can't be served.
+pub enum Unfit {
+    Unreadable { path: str },
+    TooLarge { path: str },
+    TooDeep { path: str },
+    PrivateKey { path: str },
+    Empty,
+    BadPolicy,
+}
+
+pub fn Unfit.why(u: Unfit) -> str {
+    match u {
+        .Unreadable { path } => "can't read $path",
+        .TooLarge { path } => "$path is larger than 16 MiB",
+        .TooDeep { path } => "$path is too many folders down",
+        .PrivateKey { path } => "$path holds a private key: take it out of the folder",
+        .Empty => "the folder has no files to serve",
+        .BadPolicy => "the content security policy isn't a valid header",
+    }
+}
+
+/// The type of a file by its extension, and whether it is worth compressing.
+priv fn kind_of(path: str) -> (str, bool) {
+    let dot = path.rfind(".") ?? return ("application/octet-stream", false)
+    match std.text.ascii_lower_str(path[dot + 1..path.len()].clone()) {
+        "html" | "htm" => ("text/html; charset=utf-8", true),
+        "css" => ("text/css; charset=utf-8", true),
+        "js" | "mjs" => ("text/javascript; charset=utf-8", true),
+        "json" | "map" => ("application/json", true),
+        "webmanifest" => ("application/manifest+json", true),
+        "svg" => ("image/svg+xml", true),
+        "txt" | "md" => ("text/plain; charset=utf-8", true),
+        "xml" => ("application/xml", true),
+        "wasm" => ("application/wasm", true),
+        "ico" => ("image/x-icon", true),
+        "png" => ("image/png", false),
+        "jpg" | "jpeg" => ("image/jpeg", false),
+        "gif" => ("image/gif", false),
+        "webp" => ("image/webp", false),
+        "avif" => ("image/avif", false),
+        "woff2" => ("font/woff2", false),
+        "woff" => ("font/woff", false),
+        "ttf" => ("font/ttf", true),
+        _ => ("application/octet-stream", false),
+    }
+}
+
+/// An empty site. With `strict`, browsers remember to always use HTTPS with this host.
+pub fn Site.new(csp: str = CSP, strict: bool = false) -> Site fails { Unfit } {
+    for b in std.bytes.of_str(csp) { if b < 32 || b > 126 { fail Unfit.BadPolicy } }
+    let common = "Content-Security-Policy: $csp\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Resource-Policy: same-origin\r\n"
+    if strict { common.push("Strict-Transport-Security: max-age=31536000\r\n") }
+    Site { files: [], paths: std.Map.new<str, u64>(), folders: std.Map.new<str, bool>(), common: move common, bytes: 0 }
+}
+
+/// Adds a file. `path` starts with a slash.
+pub fn Site.add(mut s: Site, path: str, move body: Vec<u8>) fails { Unfit } {
+    if body.len() > MAX_FILE { fail Unfit.TooLarge { path: path.clone() } }
+    if std.bytes.find(body, 0, body.len(), b"PRIVATE KEY-----") < body.len() { fail Unfit.PrivateKey { path: path.clone() } }
+    let (kind, text) = kind_of(path)
+    let small: Vec<u8> = if text && body.len() > 200 { std.compress.gzip.compress_level(body, 9) } else { [] }
+    // Less than a tenth saved isn't worth the work of the browser.
+    if small.len() > body.len() - body.len() / 10 { small = [] }
+    // Weak, because the compressed bytes and the others share it.
+    let sum = std.enc.hex_32(std.hash.blake3(body))
+    let etag = "W/\"${sum[0..24]}\""
+    let headers = "${s.common}ETag: $etag\r\nCache-Control: no-cache\r\n"
+    if small.len() > 0 { headers.push("Vary: Accept-Encoding\r\n") }
+    let at = s.files.len()
+    s.bytes += body.len() + small.len()
+    s.files.push(File { kind: kind.clone(), headers: move headers, etag: move etag, body: move body, small: move small })
+    s.paths.insert(path.clone(), at)
+    if path.ends_with("/index.html") {
+        let folder = path[0..path.len() - 11].clone()
+        s.paths.insert("$folder/", at)
+        if folder.len() > 0 { s.folders.insert(move folder, true) }
+    }
+}
+
+/// How many files there are, and what they take in memory.
+pub fn Site.size(s: Site) -> (u64, u64) { (s.files.len(), s.bytes) }
+
+priv fn walk(mut s: Site, root: str, under: str, depth: u64) needs { std.sys.Fs } fails { Unfit } {
+    if depth > MAX_DEPTH { fail Unfit.TooDeep { path: under.clone() } }
+    let entries = std.sys.Fs.list("$root$under/") catch { _ => fail Unfit.Unreadable { path: "$root$under" } }
+    for e in entries {
+        // Hidden files are often secrets, and a link can point out of the folder.
+        if e.hidden || e.name.starts_with(".") { continue }
+        let path = "$under/${e.name}"
+        match e.kind {
+            .Dir => walk(mut s, root, path, depth + 1)?,
+            .File => {
+                let st = std.sys.Fs.stat("$root$path") catch { _ => fail Unfit.Unreadable { path: "$root$path" } }
+                if st.len > MAX_FILE { fail Unfit.TooLarge { path: move path } }
+                let body = std.sys.Fs.read("$root$path") catch { _ => fail Unfit.Unreadable { path: "$root$path" } }
+                s.add(path, move body)?
+            },
+            .Symlink | .Other => (),
+        }
+    }
+}
+
+/// Reads the folder `root`, and everything in it that isn't hidden or a link.
+pub fn Site.load(root: str, csp: str = CSP, strict: bool = false) -> Site needs { std.sys.Fs } fails { Unfit } {
+    let s = Site.new(csp, strict)?
+    walk(mut s, if root.ends_with("/") { root[0..root.len() - 1] } else { root }, "", 0)?
+    if s.files.len() == 0 { fail Unfit.Empty }
+    s
+}
+
+/// Whether an `Accept-Encoding` header takes gzip.
+priv fn takes_gzip(accept: str) -> bool {
+    let any = false
+    for part in accept.split(",") {
+        let bits = part.split(";")
+        let name = bits[0].trim()
+        let named = name.eq_ignore_ascii_case("gzip")
+        if !named && name != "*" { continue }
+        let no = bits.len() > 1 && {
+            let q = bits[1].trim()
+            q == "q=0" || q == "q=0.0" || q == "q=0.00" || q == "q=0.000"
+        }
+        if named { return !no }
+        any = !no
+    }
+    any
+}
+
+priv fn Site.problem(s: Site, status: u16, head: bool) -> http.Response {
+    if status == 404 && s.paths.get_cloned_str("/404.html") is .Some(at) {
+        let f = s.files[at]
+        return http.Response { status, content_type: f.kind.clone(), headers: s.common.clone(), body: full(f.body, head) }
+    }
+    let words = "$status ${http.reason(status)}\n"
+    let body = if head { http.Body.SizedEmpty(words.len()) } else { http.Body.Text(move words) }
+    http.Response { status, content_type: "text/plain; charset=utf-8", headers: s.common.clone(), body: move body }
+}
+
+priv fn full(bytes: Vec<u8>, head: bool) -> http.Body {
+    if head { http.Body.SizedEmpty(bytes.len()) } else { http.Body.Bytes(bytes.clone()) }
+}
+
+/// The answer to a request.
+pub fn Site.answer(s: Site, req: http.Request) -> http.Response {
+    let head = req.method() is .Head
+    if !head && !(req.method() is .Get) {
+        let r = s.problem(405, false)
+        r.headers.push("Allow: GET, HEAD\r\n")
+        return r
+    }
+    let raw = std.enc.percent_decode_bytes(req.path()) catch { _ => return s.problem(400, head) }
+    let path = str.from_utf8(raw) catch { _ => return s.problem(400, head) }
+    let at = s.paths.get_cloned_str(path) ?? {
+        if s.folders.contains_str(path) {
+            let to = ""
+            std.enc.push_percent(mut to, path, std.enc.PercentSet.Path)
+            let r = s.problem(301, head)
+            r.headers.push("Location: $to/\r\n")
+            return r
+        }
+        return s.problem(404, head)
+    }
+    let f = s.files[at]
+    if http.check_conditions(req.wire(), req.rx.view_of(), .None, .Some(f.etag.clone())) is .NotModified {
+        return http.Response { status: 304, content_type: "", headers: f.headers.clone(), body: .Empty }
+    }
+    let gzip = f.small.len() > 0 && takes_gzip(req.header("accept-encoding") ?? "")
+    let r = http.Response { status: 200, content_type: f.kind.clone(), headers: f.headers.clone(), body: full(if gzip { f.small } else { f.body }, head) }
+    if gzip { r.headers.push("Content-Encoding: gzip\r\n") }
+    r
+}
