@@ -13,7 +13,7 @@ Needs Blood 0.0.29, `clang`, and `curl` with network access the first time (it d
 
 ```bash
 git clone https://github.com/DenilsonLab/red-https.git && cd red-https
-blood build red_https.main --release -o out/red-https
+blood build red_https_cli.main --release -o out/red-https
 scripts/dev-cert.sh out/cert
 out/red-https --root public --cert out/cert/cert.pem --key out/cert/key.pem
 ```
@@ -68,13 +68,12 @@ Workspace {
 Package {
     name: "app"
     entry: "app.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep {
             name: "red_https"
-            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "84e36673e49c8eb2e21475ba69047d92122fa5c2", path: "red_https" }
-            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-            allow_ffi: true
+            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "2f90bcb140fe53829f6d0a25c7e9663b8a878e8a", path: "red_https" }
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
@@ -108,7 +107,7 @@ fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, st
 
 ```bash
 (cd app && blood pkg lock)   # inside the member folder; commit package.lock
-blood check app/
+blood check
 blood build app.main --release -o app.bin
 ```
 
@@ -132,17 +131,18 @@ Expect `200` and the `Content-Security-Policy` header. Then open the page in a b
 | `the certificate or the key isn't valid, or they don't go together` | Files of two different runs, or not PEM |
 | `PATH holds a private key` | A file in `--root` contains `PRIVATE KEY-----`, even as an example in a text |
 | `PATH is larger than 16 MiB`, `the folder has no files to serve` | It refuses to start. Hidden files and links don't count as files |
-| `dev-cert.sh` ends without a message | `openssl` failed and its output is hidden. Check that `openssl version` is 3 |
+| `dev-cert.sh: openssl failed` | The reason is in the lines above it. It needs OpenSSL 3 |
 | `could not start clang`, `failed to download native archive` | The build needs `clang`, and `curl` with network |
 | curl `Empty reply from server`, `alert protocol version` | `http://` instead of `https://`; a client without TLS 1.3 |
 | 404 for a file that exists | Added after the start, hidden (`.well-known` too), a link, or different capitals |
-| A PDF, video or audio downloads instead of opening | Its type isn't known: it goes as `application/octet-stream` |
+| A file downloads instead of opening | Its extension isn't in `kind_of`, in `red_https/site.blood`: it goes as `application/octet-stream` |
 | `needs blood pkg lock`, `exceeds package 'app' own caps ceiling` | Lock again inside the member folder; the `caps` of `app` must include all those of the `Dep` |
-| `needs std.os.Libc` at `red_https.main` | `blood check` without arguments also checks the program of the dependency. Use `blood check app/` |
+| `needs std.os.Libc` at `red_https.main` | A `rev` from before the program had its own package. Use the one above, or `blood check app/` |
 
 ## Limits
 
 - Only `GET` and `HEAD`, HTTP/1.1 and IPv4. No byte ranges, so video can't seek. No redirect from `http://`.
 - No fallback to `index.html`: an unknown path is a 404, with `/404.html` if the site has one. So routes of a single-page app need `#`, or a file each.
-- No uploads, no API, no folder listings. 16 MiB per file, 32 folders deep, 4,096 connections.
+- No uploads, no API, no folder listings. 16 MiB per file, 32 folders deep, 4,096 connections. Nothing limits the connections of one visitor: that goes in the proxy or the firewall, and the guide has both.
+- A `GET` of more than 64 KiB, after compressing, goes in pieces: `Transfer-Encoding: chunked`, no `Content-Length`, and the connection closes at the end. `HEAD` does say the length. A browser doesn't show how much of a download is left.
 - Blood and its TLS layer aren't audited. For a public site put a proxy in front: see [the guide](https://github.com/DenilsonLab/red-https/blob/main/docs/GUIDE.md#5-put-it-on-the-internet).

@@ -9,7 +9,7 @@ Un servidor de archivos estáticos por HTTPS, escrito en [Blood](https://blood-l
 Necesitas Blood 0.0.29, `clang` y `curl`. OpenSSL solo hace falta para el certificado local.
 
 ```bash
-blood build red_https.main --release -o out/red-https
+blood build red_https_cli.main --release -o out/red-https
 scripts/dev-cert.sh out/cert
 out/red-https --root public --cert out/cert/cert.pem --key out/cert/key.pem
 ```
@@ -32,8 +32,8 @@ La [guía](docs/GUIDE.es.md) va paso a paso: tu propio sitio, el certificado, lo
 - **Rápido.** Lee los archivos una vez y comprime el texto una vez. Al navegador que ya tiene un archivo le responde `304`.
 - **Solo lo que pongas.** Sirve los archivos que cargó al arrancar, así que ninguna ruta de una petición toca el disco. Se salta los archivos ocultos y los enlaces, y no arranca si en la carpeta hay una clave privada.
 - **Solo TLS 1.3**, con AWS-LC. Solo `GET` y `HEAD`.
-- **Estricto por defecto.** Las páginas solo cargan lo que sirve su propio sitio, sin nada incrustado. Para permitir WebAssembly y un servidor WebSocket, por ejemplo: `--csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://example.com:9443"`. Sustituye la política entera: la [guía](docs/GUIDE.es.md#3-permite-lo-que-necesita-tu-página) tiene una que conserva las demás protecciones.
-- **Límites.** 16 MiB por archivo, 16 KiB de cabeceras, 15 segundos para enviar una petición y 4.096 conexiones.
+- **Estricto por defecto.** Las páginas solo cargan lo que sirve su propio sitio, sin nada incrustado. Para permitir WebAssembly y un servidor WebSocket, por ejemplo: `--csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://example.com:9443; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"`. Sustituye la política entera, así que conserva las cuatro últimas reglas: la [guía](docs/GUIDE.es.md#3-permite-lo-que-necesita-tu-página) lo explica.
+- **Límites.** 16 MiB por archivo, 16 KiB de cabeceras, 15 segundos para enviar una petición y 4.096 conexiones. Un archivo de más de 64 KiB va por partes, así que una descarga lenta no guarda una copia entera.
 
 ## Velocidad
 
@@ -41,15 +41,15 @@ En 4 núcleos, con 64 conexiones y el generador de carga en la misma máquina. n
 
 | | red-https | nginx |
 |---|---|---|
-| Un script de 11 KB, 4 KB comprimido, peticiones por segundo | 174.000 | 181.000 |
-| Un archivo de 1 MB, peticiones por segundo | 4.500 | 4.900 |
-| Conexiones nuevas por segundo | 4.400 | 3.800 |
+| Un script de 11 KB, 4 KB comprimido, peticiones por segundo | 128.000 | 147.000 |
+| Un archivo de 1 MB, peticiones por segundo | 1.650 | 3.900 |
+| Conexiones nuevas por segundo | 3.400 | 3.000 |
 
-Las conexiones nuevas se miden sin reanudar sesiones, algo que nginx sabe hacer y red-https no. Reanudándolas, nginx llegó al doble.
+Un archivo de más de 64 KiB cierra su conexión al terminar, así que el siguiente empieza con una nueva: esa es la diferencia con el archivo de 1 MB. Las conexiones nuevas se miden sin reanudar sesiones, algo que nginx sabe hacer y red-https no.
 
 ## Qué no hace
 
-HTTP/2, IPv6, rangos de bytes (los necesita el vídeo) ni redirecciones desde `http://`. Cada respuesta se copia para su conexión, así que muchas descargas lentas de archivos grandes ocupan memoria.
+HTTP/2, IPv6, rangos de bytes (los necesita el vídeo) ni redirecciones desde `http://`. Tampoco limita las conexiones de cada visitante: la [guía](docs/GUIDE.es.md#5-ponlo-en-internet) dice cómo hacerlo.
 
 AWS-LC está auditada, pero Blood y su capa de TLS son jóvenes y no lo están. El propio Blood aconseja poner Caddy o nginx delante en un sitio público.
 
@@ -60,7 +60,7 @@ let site = red_https.Site.load("public")?
 red_https.serve(site, red_https.Config { cert: move cert, key: move key, threads: 4 })?
 ```
 
-[`main.blood`](red_https/main.blood) es un ejemplo completo, y la [guía](docs/GUIDE.es.md#4-úsalo-desde-tu-programa) tiene lo que necesita otro proyecto para usarlo.
+[`main.blood`](red_https_cli/main.blood) es un ejemplo completo, y la [guía](docs/GUIDE.es.md#4-úsalo-desde-tu-programa) tiene lo que necesita otro proyecto para usarlo.
 
 ## Pruebas
 

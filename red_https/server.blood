@@ -35,16 +35,62 @@ priv const LIMITS: http.Config = http.Config {
 priv const ANY: u32 = 1
 priv const ROOT: u32 = 2
 
+/// A larger answer than this goes in pieces, as the browser reads them. Whole, each slow browser
+/// would hold a copy of the file. The price is that the connection closes at the end.
+priv const WHOLE: u64 = 65_536
+priv const PIECE: u64 = 32_768
+
+/// A file on its way: which one, and how much of it is out.
+priv struct Sending { file: u64, gzip: bool, sent: u64 }
+
 /// Answers every request from `site`.
 pub layer OfSite(site: Site): http.Exchange {
+    let sending: std.sync.Mutex<std.Map<u64, Sending>> = std.sync.Mutex.new<std.Map<u64, Sending>>(std.Map.new<u64, Sending>())
+
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/", ROOT, http.BodyPlan.Discard)?
         b.add_with_plan(.Get, "/*path", ANY, http.BodyPlan.Discard)?
     }
 
-    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        http.Outcome.Reply(site.answer(req))
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        match site.find(req) {
+            .Ready { r } => http.Outcome.Reply(r),
+            .One { file, gzip, head } => {
+                if head || site.bytes_of(file, gzip).len() <= WHOLE { return http.Outcome.Reply(site.whole(file, gzip, head)) }
+                let h = site.head(file, gzip) catch { _ => return http.Outcome.Abort }
+                sending.with<std.Map<u64, Sending>, ()>(|mut all: std.Map<u64, Sending>| { all.insert(meta.request_id, Sending { file, gzip, sent: 0 }) })
+                http.Outcome.Pull { head: h, flight: http.FlightId.new(meta.request_id) }
+            },
+        }
     }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let now: Option<Sending> = sending.with<std.Map<u64, Sending>, Option<Sending>>(|mut all: std.Map<u64, Sending>| -> Option<Sending> {
+            let s = all.get(flight.raw()) ?? return .None
+            all.insert(flight.raw(), Sending { file: s.file, gzip: s.gzip, sent: s.sent + PIECE })
+            .Some(s)
+        })
+        let .Some(s) = now else { return .Abort }
+        let all = site.bytes_of(s.file, s.gzip)
+        let end = std.num.min(s.sent + PIECE, all.len())
+        out.push_bytes(all[s.sent..end])
+        if end == all.len() { .Done } else { .More }
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        sending.with<std.Map<u64, Sending>, ()>(|mut all: std.Map<u64, Sending>| { let _ = all.remove(meta.request_id) })
+    }
+}
+
+/// The head of a file that goes in pieces.
+priv fn Site.head(s: Site, file: u64, gzip: bool) -> http.ResponseHead fails { http.InvalidHeader } {
+    let h = http.ResponseHead.ok().with_content_type(s.files[file].kind)?
+    let lines = s.headers(file, gzip)
+    for line in lines.split("\r\n") {
+        let colon = line.find(": ") ?? continue
+        h.headers.append(line[0..colon].clone(), line[colon + 2..line.len()].clone())?
+    }
+    h
 }
 
 priv fn open_tls(config: Config) -> tls.Server needs { tls.Tls } fails { tls.Error, tls.ServerConfigError } {

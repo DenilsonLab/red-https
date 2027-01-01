@@ -29,7 +29,7 @@ Now build the server. The first time it downloads AWS-LC, the library for the en
 ```bash
 git clone https://github.com/DenilsonLab/red-https.git
 cd red-https
-blood build red_https.main --release -o out/red-https
+blood build red_https_cli.main --release -o out/red-https
 ```
 
 Make a certificate for this computer, and start with the example page:
@@ -124,13 +124,12 @@ Workspace {
 Package {
     name: "app"
     entry: "app.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep {
             name: "red_https"
-            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "84e36673e49c8eb2e21475ba69047d92122fa5c2", path: "red_https" }
-            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-            allow_ffi: true
+            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "2f90bcb140fe53829f6d0a25c7e9663b8a878e8a", path: "red_https" }
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
@@ -170,12 +169,12 @@ Lock the dependencies from the folder of the package, and build from the root:
 
 ```bash
 (cd app && blood pkg lock)
-blood check app/
+blood check
 blood build app.main --release -o app.bin
 ./app.bin
 ```
 
-Keep `package.lock` in git. `serve` doesn't return until the process gets Ctrl+C or SIGTERM. To check types, name the folder as above: a plain `blood check` also looks at the program inside red-https, and refuses it.
+Keep `package.lock` in git. `serve` doesn't return until the process gets Ctrl+C or SIGTERM.
 
 ## 5. Put it on the internet
 
@@ -210,9 +209,24 @@ sudo caddy reload --force --config /etc/caddy/Caddyfile
 curl -sSI https://example.com/
 ```
 
-Two things to look after:
+Three things to look after:
 
 - **Restarts.** Run red-https as a service of your system, so that it starts again with the machine. To publish changes, restart it. Meanwhile Caddy answers `502` for a moment.
 - **The local certificate lasts 90 days**, also here, between Caddy and red-https. Before that, run `dev-cert.sh`, restart red-https, copy `ca.pem` again and reload Caddy with `--force`. Without `--force` Caddy sees the same configuration, keeps the old authority and answers `502`.
+- **One computer can take every connection**, of Caddy or of red-https, and say nothing. On Linux, the firewall can give each address at most 64. Save this as `limits.nft`, and load it with `sudo nft -f limits.nft`, also after each restart of the machine:
+
+```text
+table inet web
+delete table inet web
+table inet web {
+    set visitors { type ipv4_addr; size 65535; flags dynamic; }
+    chain arrivals {
+        type filter hook input priority filter; policy accept;
+        tcp dport { 80, 443 } ct state new add @visitors { ip saddr ct count over 64 } reject with tcp reset
+    }
+}
+```
+
+For nginx in place of Caddy, and services of systemd that start again by themselves, [red-frog](https://github.com/DenilsonLab/red-frog/tree/main/deploy) has files that were tried with red-https.
 
 If a page of yours uses a WebSocket, its address in `--csp` must be the public one, such as `wss://example.com:9443`.

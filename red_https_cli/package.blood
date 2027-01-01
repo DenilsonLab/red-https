@@ -1,0 +1,13 @@
+/// The command line of red_https. It is a package of its own because a project that fetches the
+/// library can't check a program that provides the TLS.
+Package {
+    name: "red_https_cli"
+    version: "0.1.0"
+    entry: "red_https_cli.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "red_https", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+}

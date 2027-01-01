@@ -31,6 +31,14 @@ test "a file comes with its type and the security headers" {
     assert call(s, http.TestReq.get("/caf%C3%A9%20menu.txt")).body_text()? == "latte"
 }
 
+test "a browser can open documents, sound and video" {
+    let s = Site.new()?
+    for (name, kind) in [("a.pdf", "application/pdf"), ("a.MP4", "video/mp4"), ("a.webm", "video/webm"), ("a.mp3", "audio/mpeg"), ("a.m4a", "audio/mp4"), ("a.ogg", "audio/ogg"), ("a.wav", "audio/wav"), ("a.bin", "application/octet-stream")] {
+        s.add("/$name", [1])?
+        assert (call(s, http.TestReq.get("/$name")).content_type() ?? "") == kind
+    }
+}
+
 test "strict asks for HTTPS from then on" {
     let s = Site.new(CSP, true)?
     s.add("/index.html", std.bytes.of_str(PAGE))?
@@ -100,4 +108,17 @@ test "a private key, a huge file or a broken policy stop it" {
     assert (try s.add("/key.txt", std.bytes.of_str("-----BEGIN EC PRIVATE KEY-----"))) is .Err(.PrivateKey { .. })
     assert (try s.add("/big.bin", std.Vec.filled(MAX_FILE + 1, 0u8))) is .Err(.TooLarge { .. })
     assert (try Site.new("default-src 'self'\r\nX: y")) is .Err(.BadPolicy)
+}
+
+test "a large file arrives whole, in pieces" {
+    let s = Site.new()?
+    for n in [65_536u64, 65_537, 98_304, 200_001] {
+        let body: Vec<u8> = []
+        for i in 0..n { body.push((i * 7 % 251).to_u8()) }
+        s.add("/$n.bin", body.clone())?
+        let r = call(s, http.TestReq.get("/$n.bin"))
+        assert r.status == 200 && r.body == body
+        assert (r.content_type() ?? "") == "application/octet-stream" && (r.header("content-security-policy") ?? "") == CSP
+        assert r.has_header("etag") && r.has_header("cache-control")
+    }
 }

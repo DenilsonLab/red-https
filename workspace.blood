@@ -1,5 +1,5 @@
 Workspace {
-    members: ["red_https"]
+    members: ["red_https", "red_https_cli"]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }

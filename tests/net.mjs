@@ -29,6 +29,19 @@ const split = (raw) => {
   const [first, ...lines] = raw.subarray(0, at).toString("latin1").split("\r\n");
   return { status: Number(first.split(" ")[1]), headers: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(":")).toLowerCase(), l.slice(l.indexOf(":") + 2)])), body: raw.subarray(at + 4) };
 };
+/** The body, without the lengths of its pieces if it came in pieces. */
+const whole = (r) => {
+  if (r.headers["transfer-encoding"] !== "chunked") return r.body;
+  const parts = [];
+  for (let at = 0; ;) {
+    const end = r.body.indexOf("\r\n", at), n = parseInt(r.body.subarray(at, end).toString("latin1"), 16);
+    assert.ok(end > 0 && n >= 0, "the body was cut");
+    if (n === 0) return Buffer.concat(parts);
+    parts.push(r.body.subarray(end + 2, end + 2 + n));
+    at = end + 2 + n + 2;
+  }
+};
+const memory = () => Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, "utf8"))[1]) / 1024;
 const ask = async (target, { method = "GET", headers = {} } = {}) => {
   const s = await open();
   const more = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("");
@@ -39,10 +52,10 @@ const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 const tests = {
   async "every file arrives whole"() {
-    for (const f of ["index.html", "app.js", "pic.png", "big.bin", "café.txt"]) {
+    for (const f of ["index.html", "app.js", "pic.png", "edge.png", "over.png", "big.bin", "café.txt"]) {
       const r = await ask("/" + encodeURIComponent(f));
       assert.equal(r.status, 200, f);
-      assert.equal(sha(r.body), sha(fs.readFileSync(path.join(root, f))), f);
+      assert.equal(sha(whole(r)), sha(fs.readFileSync(path.join(root, f))), f);
     }
   },
   async "compressed, it is the same file"() {
@@ -125,6 +138,24 @@ const tests = {
     assert.ok(Date.now() - t < 2000, `${Date.now() - t} ms`);
     for (const s of slow) s.destroy();
   },
+  async "a reader that stops doesn't keep a copy of the file"() {
+    const before = memory();
+    const slow = await Promise.all(Array.from({ length: 100 }, () => open()));
+    for (const s of slow) { s.on("error", () => {}); s.pause(); s.write("GET /big.bin HTTP/1.1\r\nHost: localhost\r\n\r\n"); }
+    await sleep(1500);
+    const more = memory() - before;
+    for (const s of slow) s.destroy();
+    assert.ok(more < 100, `${Math.round(more)} MiB for 100 readers of 9 MB`);
+  },
+  async "asking for many files without reading them doesn't fill the memory"() {
+    const before = memory();
+    const slow = await Promise.all(Array.from({ length: 50 }, () => open()));
+    for (const s of slow) { s.on("error", () => {}); s.pause(); s.write("GET /app.js HTTP/1.1\r\nHost: localhost\r\n\r\n".repeat(2000)); }
+    await sleep(1500);
+    const more = memory() - before;
+    for (const s of slow) s.destroy();
+    assert.ok(more < 100, `${Math.round(more)} MiB for 50 connections`);
+  },
   async "500 at once"() {
     const all500 = await Promise.all(Array.from({ length: 500 }, () => ask("/app.js")));
     assert.ok(all500.every((r) => r.status === 200));
@@ -151,7 +182,7 @@ await long;
   process.kill(pid, "SIGTERM");
   await sleep(200);
   s.resume();
-  const size = split(await got).body.length;
+  const size = whole(split(await got)).length;
   if (size === fs.statSync(path.join(root, "big.bin")).size) console.log("pass it finishes the answers on their way before stopping");
   else { failed++; console.log("FAIL a download was cut when stopping:", size); }
 }
