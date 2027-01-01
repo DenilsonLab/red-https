@@ -1,0 +1,14 @@
+/// Static files over HTTPS: everything in memory, TLS 1.3 only, one thread per core.
+Package {
+    name: "red_https"
+    version: "0.1.0"
+    entry: "red_https.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // Only to count the cores.
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+}
