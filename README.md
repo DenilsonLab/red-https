@@ -1,7 +1,5 @@
 # red-https
 
-**English** · [Español](README.es.md)
-
 A server of static files over HTTPS, written in [Blood](https://blood-lang.org). Give it a folder and a certificate, and it serves the HTML, CSS, JavaScript, images and WebAssembly in it.
 
 ## Try it

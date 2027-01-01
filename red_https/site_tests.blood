@@ -1,12 +1,12 @@
 namespace red_https
 
-priv const PAGE: str = "<!DOCTYPE html><title>Hola</title>"
+priv const PAGE: str = "<!DOCTYPE html><title>Hello</title>"
 
 priv fn sample() -> Site fails { Unfit } {
     let s = Site.new()?
     s.add("/index.html", std.bytes.of_str(PAGE))?
     s.add("/docs/index.html", std.bytes.of_str("docs"))?
-    s.add("/año nuevo.txt", std.bytes.of_str("feliz"))?
+    s.add("/café menu.txt", std.bytes.of_str("latte"))?
     let long = ""
     for _ in 0..500 { long.push("body { color: green } ") }
     s.add("/style.css", std.bytes.of_str(long))?
@@ -28,7 +28,7 @@ test "a file comes with its type and the security headers" {
     assert !r.has_header("strict-transport-security")
     assert call(s, http.TestReq.get("/index.html?v=3")).status == 200
     assert (call(s, http.TestReq.get("/pic.png")).content_type() ?? "") == "image/png"
-    assert call(s, http.TestReq.get("/a%C3%B1o%20nuevo.txt")).body_text()? == "feliz"
+    assert call(s, http.TestReq.get("/caf%C3%A9%20menu.txt")).body_text()? == "latte"
 }
 
 test "strict asks for HTTPS from then on" {
@@ -90,9 +90,9 @@ test "nothing else is there" {
 
 test "the site can bring its own 404 page" {
     let s = sample()?
-    s.add("/404.html", std.bytes.of_str("perdido"))?
+    s.add("/404.html", std.bytes.of_str("lost"))?
     let r = call(s, http.TestReq.get("/nothing"))
-    assert r.status == 404 && r.body_text()? == "perdido" && (r.content_type() ?? "") == "text/html; charset=utf-8"
+    assert r.status == 404 && r.body_text()? == "lost" && (r.content_type() ?? "") == "text/html; charset=utf-8"
 }
 
 test "a private key, a huge file or a broken policy stop it" {

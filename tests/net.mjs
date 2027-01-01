@@ -39,7 +39,7 @@ const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 const tests = {
   async "every file arrives whole"() {
-    for (const f of ["index.html", "app.js", "pic.png", "big.bin", "año.txt"]) {
+    for (const f of ["index.html", "app.js", "pic.png", "big.bin", "café.txt"]) {
       const r = await ask("/" + encodeURIComponent(f));
       assert.equal(r.status, 200, f);
       assert.equal(sha(r.body), sha(fs.readFileSync(path.join(root, f))), f);
