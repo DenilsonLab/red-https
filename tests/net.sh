@@ -15,6 +15,8 @@ ln -s ../secret.txt "$tmp/site/link.txt"
 ln -s /etc "$tmp/site/linked"
 echo hello > "$tmp/site/café.txt"
 head -c 9000 /dev/urandom > "$tmp/site/pic.png"
+head -c 65536 /dev/urandom > "$tmp/site/edge.png"
+head -c 65537 /dev/urandom > "$tmp/site/over.png"
 head -c 9000000 /dev/urandom > "$tmp/site/big.bin"
 i=0; while [ $i -lt 400 ]; do echo "export const n$i = $i;"; i=$((i + 1)); done > "$tmp/site/app.js"
 scripts/dev-cert.sh "$tmp/cert" > /dev/null

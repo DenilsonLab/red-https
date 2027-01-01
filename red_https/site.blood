@@ -2,7 +2,7 @@
 /// no path in it ever touches the disk.
 namespace red_https
 
-/// Larger files than this belong in another kind of server: each answer is copied whole.
+/// Larger files than this belong in another kind of server: all of them are kept in memory.
 pub const MAX_FILE: u64 = 16 * 1024 * 1024
 /// Folders inside folders.
 priv const MAX_DEPTH: u64 = 32
@@ -180,32 +180,54 @@ priv fn full(bytes: Vec<u8>, head: bool) -> http.Body {
     if head { http.Body.SizedEmpty(bytes.len()) } else { http.Body.Bytes(bytes.clone()) }
 }
 
-/// The answer to a request.
-pub fn Site.answer(s: Site, req: http.Request) -> http.Response {
+/// What a request gets: something already written, or a file, compressed or not.
+enum Found {
+    Ready { r: http.Response },
+    One { file: u64, gzip: bool, head: bool },
+}
+
+fn Site.find(s: Site, req: http.Request) -> Found {
     let head = req.method() is .Head
     if !head && !(req.method() is .Get) {
         let r = s.problem(405, false)
         r.headers.push("Allow: GET, HEAD\r\n")
-        return r
+        return .Ready { r }
     }
-    let raw = std.enc.percent_decode_bytes(req.path()) catch { _ => return s.problem(400, head) }
-    let path = str.from_utf8(raw) catch { _ => return s.problem(400, head) }
+    let raw = std.enc.percent_decode_bytes(req.path()) catch { _ => return .Ready { r: s.problem(400, head) } }
+    let path = str.from_utf8(raw) catch { _ => return .Ready { r: s.problem(400, head) } }
     let at = s.paths.get_cloned_str(path) ?? {
         if s.folders.contains_str(path) {
             let to = ""
             std.enc.push_percent(mut to, path, std.enc.PercentSet.Path)
             let r = s.problem(301, head)
             r.headers.push("Location: $to/\r\n")
-            return r
+            return .Ready { r }
         }
-        return s.problem(404, head)
+        return .Ready { r: s.problem(404, head) }
     }
     let f = s.files[at]
     if http.check_conditions(req.wire(), req.rx.view_of(), .None, .Some(f.etag.clone())) is .NotModified {
-        return http.Response { status: 304, content_type: "", headers: f.headers.clone(), body: .Empty }
+        return .Ready { r: http.Response { status: 304, content_type: "", headers: f.headers.clone(), body: .Empty } }
     }
-    let gzip = f.small.len() > 0 && takes_gzip(req.header("accept-encoding") ?? "")
-    let r = http.Response { status: 200, content_type: f.kind.clone(), headers: f.headers.clone(), body: full(if gzip { f.small } else { f.body }, head) }
-    if gzip { r.headers.push("Content-Encoding: gzip\r\n") }
-    r
+    .One { file: at, gzip: f.small.len() > 0 && takes_gzip(req.header("accept-encoding") ?? ""), head }
+}
+
+fn Site.headers(s: Site, file: u64, gzip: bool) -> str {
+    let lines = s.files[file].headers.clone()
+    if gzip { lines.push("Content-Encoding: gzip\r\n") }
+    lines
+}
+
+fn Site.bytes_of(s: Site, file: u64, gzip: bool) -> view Vec<u8> from { s } { if gzip { s.files[file].small } else { s.files[file].body } }
+
+fn Site.whole(s: Site, file: u64, gzip: bool, head: bool) -> http.Response {
+    http.Response { status: 200, content_type: s.files[file].kind.clone(), headers: s.headers(file, gzip), body: full(s.bytes_of(file, gzip), head) }
+}
+
+/// The answer to a request, with the whole file in it.
+pub fn Site.answer(s: Site, req: http.Request) -> http.Response {
+    match s.find(req) {
+        .Ready { r } => r,
+        .One { file, gzip, head } => s.whole(file, gzip, head),
+    }
 }
