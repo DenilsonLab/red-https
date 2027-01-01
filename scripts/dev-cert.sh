@@ -8,10 +8,14 @@ dir="${1:-.}"
 mkdir -p "$dir"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 90 -subj "/CN=red-https local" \
+# openssl also writes its progress there, so it is only shown when it fails.
+run() {
+  openssl "$@" 2> "$tmp/log" || { cat "$tmp/log" >&2; echo "dev-cert.sh: openssl failed. It needs OpenSSL 3" >&2; exit 1; }
+}
+run req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 90 -subj "/CN=red-https local" \
   -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign" \
-  -keyout "$tmp/ca.key" -out "$dir/ca.pem" 2>/dev/null
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -subj "/CN=localhost" -keyout "$dir/key.pem" -out "$tmp/csr" 2>/dev/null
+  -keyout "$tmp/ca.key" -out "$dir/ca.pem"
+run req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -subj "/CN=localhost" -keyout "$dir/key.pem" -out "$tmp/csr"
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n' > "$tmp/ext"
-openssl x509 -req -in "$tmp/csr" -CA "$dir/ca.pem" -CAkey "$tmp/ca.key" -days 90 -extfile "$tmp/ext" -out "$dir/cert.pem" 2>/dev/null
+run x509 -req -in "$tmp/csr" -CA "$dir/ca.pem" -CAkey "$tmp/ca.key" -days 90 -extfile "$tmp/ext" -out "$dir/cert.pem"
 echo "$dir: cert.pem, key.pem, ca.pem"

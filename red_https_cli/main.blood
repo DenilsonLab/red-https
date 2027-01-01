@@ -1,7 +1,8 @@
-namespace red_https
+namespace red_https_cli
 
 /// Serves a folder of static files over HTTPS.
 @derive(cli.Command)
+@cli.Command(name: "red-https")
 struct Options {
     @cli.Command(value_name: "FOLDER", help: "folder with the files; restart to pick up changes") root: str,
     @cli.Command(value_name: "FILE", help: "certificate chain, in PEM") cert: str,
@@ -17,17 +18,17 @@ priv struct Stop { why: str }
 fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } {
     try {
         let o = cli.parse<Options>(std.os.args())?
-        let site = Site.load(o.root, o.csp ?? CSP, o.public) catch { u => fail Stop { why: u.why() } }
+        let site = red_https.Site.load(o.root, o.csp ?? red_https.CSP, o.public) catch { u => fail Stop { why: u.why() } }
         let cert = std.sys.Fs.read(o.cert) catch { _ => fail Stop { why: "can't read ${o.cert}" } }
         let key = std.sys.Fs.read(o.key) catch { _ => fail Stop { why: "can't read ${o.key}" } }
-        let threads = if o.threads == 0 { provide { std.os.Libc } { std.os.cpu_count() } } else { o.threads }
         let (files, bytes) = site.size()
         std.sys.Stdio.eprintln("red-https: $files files, ${bytes / 1024} KiB, port ${o.port}")
         provide { tls.awslc.Sys, tls.awslc.Live, std.tasks.PoolTasks } {
-            serve(site, Config { port: o.port, public: o.public, cert: move cert, key: move key, threads }) catch {
-                Failed.Port => fail Stop { why: "can't listen on port ${o.port}: is it in use?" },
-                Failed.Certificate => fail Stop { why: "the certificate or the key isn't valid, or they don't go together" },
-                Failed.Network => fail Stop { why: "the network failed" },
+            let threads = if o.threads == 0 { std.tasks.Tasks.width() } else { o.threads }
+            red_https.serve(site, red_https.Config { port: o.port, public: o.public, cert: move cert, key: move key, threads }) catch {
+                red_https.Failed.Port => fail Stop { why: "can't listen on port ${o.port}: is it in use?" },
+                red_https.Failed.Certificate => fail Stop { why: "the certificate or the key isn't valid, or they don't go together" },
+                red_https.Failed.Network => fail Stop { why: "the network failed" },
             }
         }
         0

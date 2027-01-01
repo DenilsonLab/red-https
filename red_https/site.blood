@@ -74,6 +74,13 @@ priv fn kind_of(path: str) -> (str, bool) {
         "woff2" => ("font/woff2", false),
         "woff" => ("font/woff", false),
         "ttf" => ("font/ttf", true),
+        "pdf" => ("application/pdf", false),
+        "mp4" => ("video/mp4", false),
+        "webm" => ("video/webm", false),
+        "mp3" => ("audio/mpeg", false),
+        "m4a" => ("audio/mp4", false),
+        "ogg" => ("audio/ogg", false),
+        "wav" => ("audio/wav", false),
         _ => ("application/octet-stream", false),
     }
 }
