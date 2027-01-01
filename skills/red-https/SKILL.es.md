@@ -72,7 +72,7 @@ Package {
     deps: [
         Dep {
             name: "red_https"
-            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "038c00751190aa29434ff466be9cf43f3843cf2f", path: "red_https" }
+            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "2f90bcb140fe53829f6d0a25c7e9663b8a878e8a", path: "red_https" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -143,5 +143,6 @@ Espera un `200` y la cabecera `Content-Security-Policy`. Después abre la págin
 
 - Solo `GET` y `HEAD`, HTTP/1.1 e IPv4. Sin rangos de bytes, así que no se puede saltar dentro de un vídeo. Sin redirección desde `http://`.
 - No recurre a `index.html`: una ruta desconocida es un 404, con `/404.html` si el sitio la tiene. Las rutas de una aplicación de una sola página necesitan `#`, o un archivo cada una.
-- Sin subidas, sin API, sin listados de carpetas. 16 MiB por archivo, 32 niveles de carpetas, 4.096 conexiones.
+- Sin subidas, sin API, sin listados de carpetas. 16 MiB por archivo, 32 niveles de carpetas, 4.096 conexiones. Nada limita las conexiones de un visitante: eso va en el proxy o en el cortafuegos, y la guía tiene los dos.
+- Un `GET` de más de 64 KiB, ya comprimido, va por partes: `Transfer-Encoding: chunked`, sin `Content-Length`, y la conexión se cierra al terminar. `HEAD` sí dice el tamaño. El navegador no enseña cuánto falta de una descarga.
 - Blood y su capa de TLS no están auditados. En un sitio público pon un proxy delante: mira [la guía](https://github.com/DenilsonLab/red-https/blob/main/docs/GUIDE.es.md#5-ponlo-en-internet).

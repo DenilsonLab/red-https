@@ -72,7 +72,7 @@ Package {
     deps: [
         Dep {
             name: "red_https"
-            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "038c00751190aa29434ff466be9cf43f3843cf2f", path: "red_https" }
+            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "2f90bcb140fe53829f6d0a25c7e9663b8a878e8a", path: "red_https" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -143,5 +143,6 @@ Expect `200` and the `Content-Security-Policy` header. Then open the page in a b
 
 - Only `GET` and `HEAD`, HTTP/1.1 and IPv4. No byte ranges, so video can't seek. No redirect from `http://`.
 - No fallback to `index.html`: an unknown path is a 404, with `/404.html` if the site has one. So routes of a single-page app need `#`, or a file each.
-- No uploads, no API, no folder listings. 16 MiB per file, 32 folders deep, 4,096 connections.
+- No uploads, no API, no folder listings. 16 MiB per file, 32 folders deep, 4,096 connections. Nothing limits the connections of one visitor: that goes in the proxy or the firewall, and the guide has both.
+- A `GET` of more than 64 KiB, after compressing, goes in pieces: `Transfer-Encoding: chunked`, no `Content-Length`, and the connection closes at the end. `HEAD` does say the length. A browser doesn't show how much of a download is left.
 - Blood and its TLS layer aren't audited. For a public site put a proxy in front: see [the guide](https://github.com/DenilsonLab/red-https/blob/main/docs/GUIDE.md#5-put-it-on-the-internet).

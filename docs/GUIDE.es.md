@@ -128,7 +128,7 @@ Package {
     deps: [
         Dep {
             name: "red_https"
-            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "038c00751190aa29434ff466be9cf43f3843cf2f", path: "red_https" }
+            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "2f90bcb140fe53829f6d0a25c7e9663b8a878e8a", path: "red_https" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -209,9 +209,24 @@ sudo caddy reload --force --config /etc/caddy/Caddyfile
 curl -sSI https://example.com/
 ```
 
-Dos cosas que vigilar:
+Tres cosas que vigilar:
 
 - **Los reinicios.** Ejecuta red-https como un servicio de tu sistema, para que vuelva a arrancar con la máquina. Para publicar cambios, reinícialo. Mientras tanto Caddy responde `502` un momento.
 - **El certificado local dura 90 días**, también aquí, entre Caddy y red-https. Antes de eso, ejecuta `dev-cert.sh`, reinicia red-https, copia otra vez `ca.pem` y recarga Caddy con `--force`. Sin `--force` Caddy ve la misma configuración, se queda con la autoridad vieja y responde `502`.
+- **Un solo ordenador puede ocupar todas las conexiones**, de Caddy o de red-https, sin decir nada. En Linux, el cortafuegos puede dar a cada dirección 64 como mucho. Guarda esto como `limits.nft`, y cárgalo con `sudo nft -f limits.nft`, también después de cada reinicio de la máquina:
+
+```text
+table inet web
+delete table inet web
+table inet web {
+    set visitors { type ipv4_addr; size 65535; flags dynamic; }
+    chain arrivals {
+        type filter hook input priority filter; policy accept;
+        tcp dport { 80, 443 } ct state new add @visitors { ip saddr ct count over 64 } reject with tcp reset
+    }
+}
+```
+
+Para usar nginx en vez de Caddy, y servicios de systemd que vuelven a arrancar solos, [red-frog](https://github.com/DenilsonLab/red-frog/tree/main/deploy) tiene archivos probados con red-https.
 
 Si una página tuya usa un WebSocket, su dirección en `--csp` debe ser la pública, como `wss://example.com:9443`.

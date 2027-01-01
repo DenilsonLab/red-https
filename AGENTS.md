@@ -22,8 +22,8 @@ To use the server in another project, read [skills/red-https/SKILL.md](skills/re
 Blood 0.0.29, `clang`, Node and OpenSSL 3. Both must pass before a commit:
 
 ```bash
-blood test red_https/   # 10 tests
-tests/net.sh            # builds, then 13 checks; uses port 8499
+blood test red_https/   # 11 tests
+tests/net.sh            # builds, then 15 checks; uses port 8499
 ```
 
 To learn Blood: `blood guide`, `blood map --sig 'http.*'`, `blood show http.Config`.
