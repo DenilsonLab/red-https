@@ -9,7 +9,7 @@ Static files over HTTPS: everything in memory, TLS 1.3 only, strict headers. It 
 
 ## Build and run
 
-Needs Blood 0.0.29, `clang`, and `curl` with network access the first time (it downloads AWS-LC). OpenSSL 3 is only for the local certificate. The repository is private, so git needs access to it.
+Needs Blood 0.0.29, `clang`, and `curl` with network access the first time (it downloads AWS-LC). OpenSSL 3 is only for the local certificate.
 
 ```bash
 git clone https://github.com/DenilsonLab/red-https.git && cd red-https

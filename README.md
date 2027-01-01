@@ -73,3 +73,7 @@ tests/net.sh
 ```
 
 The second one makes real connections: whole and compressed files, broken requests, noise, slow clients and the memory they take, 500 at once, and a stop during a download. It needs Node.
+
+## License
+
+[MIT](LICENSE).

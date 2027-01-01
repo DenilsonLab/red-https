@@ -9,7 +9,7 @@ Archivos estáticos por HTTPS: todo en memoria, solo TLS 1.3, cabeceras estricta
 
 ## Compilar y arrancar
 
-Necesita Blood 0.0.29, `clang`, y `curl` con acceso a la red la primera vez (descarga AWS-LC). OpenSSL 3 solo hace falta para el certificado local. El repositorio es privado, así que git necesita acceso a él.
+Necesita Blood 0.0.29, `clang`, y `curl` con acceso a la red la primera vez (descarga AWS-LC). OpenSSL 3 solo hace falta para el certificado local.
 
 ```bash
 git clone https://github.com/DenilsonLab/red-https.git && cd red-https
