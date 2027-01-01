@@ -13,7 +13,7 @@ Necesita Blood 0.0.29, `clang`, y `curl` con acceso a la red la primera vez (des
 
 ```bash
 git clone https://github.com/DenilsonLab/red-https.git && cd red-https
-blood build red_https.main --release -o out/red-https
+blood build red_https_cli.main --release -o out/red-https
 scripts/dev-cert.sh out/cert
 out/red-https --root public --cert out/cert/cert.pem --key out/cert/key.pem
 ```
@@ -68,13 +68,12 @@ Workspace {
 Package {
     name: "app"
     entry: "app.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep {
             name: "red_https"
-            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "84e36673e49c8eb2e21475ba69047d92122fa5c2", path: "red_https" }
-            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-            allow_ffi: true
+            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "038c00751190aa29434ff466be9cf43f3843cf2f", path: "red_https" }
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
@@ -108,7 +107,7 @@ fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, st
 
 ```bash
 (cd app && blood pkg lock)   # inside the member folder; commit package.lock
-blood check app/
+blood check
 blood build app.main --release -o app.bin
 ```
 
@@ -132,13 +131,13 @@ Espera un `200` y la cabecera `Content-Security-Policy`. Después abre la págin
 | `the certificate or the key isn't valid, or they don't go together` | Archivos de dos ejecuciones distintas, o que no son PEM |
 | `PATH holds a private key` | Un archivo de `--root` contiene `PRIVATE KEY-----`, aunque sea un ejemplo en un texto |
 | `PATH is larger than 16 MiB`, `the folder has no files to serve` | No arranca. Los archivos ocultos y los enlaces no cuentan como archivos |
-| `dev-cert.sh` termina sin mensaje | Falló `openssl` y su salida está oculta. Comprueba que `openssl version` sea 3 |
+| `dev-cert.sh: openssl failed` | El motivo está en las líneas de encima. Necesita OpenSSL 3 |
 | `could not start clang`, `failed to download native archive` | Compilar necesita `clang`, y `curl` con red |
 | curl `Empty reply from server`, `alert protocol version` | `http://` en vez de `https://`; un cliente sin TLS 1.3 |
 | 404 de un archivo que existe | Añadido después de arrancar, oculto (también `.well-known`), un enlace, u otras mayúsculas |
-| Un PDF, vídeo o audio se descarga en vez de abrirse | No conoce su tipo: va como `application/octet-stream` |
+| Un archivo se descarga en vez de abrirse | Su extensión no está en `kind_of`, en `red_https/site.blood`: va como `application/octet-stream` |
 | `needs blood pkg lock`, `exceeds package 'app' own caps ceiling` | Vuelve a bloquear dentro de la carpeta del miembro; los `caps` de `app` deben incluir todos los del `Dep` |
-| `needs std.os.Libc` en `red_https.main` | `blood check` sin argumentos comprueba también el programa de la dependencia. Usa `blood check app/` |
+| `needs std.os.Libc` en `red_https.main` | Un `rev` anterior a que el programa tuviera su propio paquete. Usa el de arriba, o `blood check app/` |
 
 ## Límites
 

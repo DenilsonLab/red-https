@@ -29,7 +29,7 @@ Ahora compila el servidor. La primera vez descarga AWS-LC, la biblioteca que cif
 ```bash
 git clone https://github.com/DenilsonLab/red-https.git
 cd red-https
-blood build red_https.main --release -o out/red-https
+blood build red_https_cli.main --release -o out/red-https
 ```
 
 Haz un certificado para este ordenador y empieza con la página de ejemplo:
@@ -124,13 +124,12 @@ Workspace {
 Package {
     name: "app"
     entry: "app.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep {
             name: "red_https"
-            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "84e36673e49c8eb2e21475ba69047d92122fa5c2", path: "red_https" }
-            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-            allow_ffi: true
+            source: .Git { url: "https://github.com/DenilsonLab/red-https.git", rev: "038c00751190aa29434ff466be9cf43f3843cf2f", path: "red_https" }
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
@@ -170,12 +169,12 @@ Bloquea las dependencias desde la carpeta del paquete, y compila desde la raíz:
 
 ```bash
 (cd app && blood pkg lock)
-blood check app/
+blood check
 blood build app.main --release -o app.bin
 ./app.bin
 ```
 
-Guarda `package.lock` en git. `serve` no vuelve hasta que el proceso recibe Ctrl+C o SIGTERM. Para comprobar los tipos, di la carpeta como arriba: un `blood check` a secas mira también el programa que hay dentro de red-https, y lo rechaza.
+Guarda `package.lock` en git. `serve` no vuelve hasta que el proceso recibe Ctrl+C o SIGTERM.
 
 ## 5. Ponlo en internet
 

@@ -9,7 +9,7 @@ Un servidor de archivos estáticos por HTTPS, escrito en [Blood](https://blood-l
 Necesitas Blood 0.0.29, `clang` y `curl`. OpenSSL solo hace falta para el certificado local.
 
 ```bash
-blood build red_https.main --release -o out/red-https
+blood build red_https_cli.main --release -o out/red-https
 scripts/dev-cert.sh out/cert
 out/red-https --root public --cert out/cert/cert.pem --key out/cert/key.pem
 ```
@@ -32,7 +32,7 @@ La [guía](docs/GUIDE.es.md) va paso a paso: tu propio sitio, el certificado, lo
 - **Rápido.** Lee los archivos una vez y comprime el texto una vez. Al navegador que ya tiene un archivo le responde `304`.
 - **Solo lo que pongas.** Sirve los archivos que cargó al arrancar, así que ninguna ruta de una petición toca el disco. Se salta los archivos ocultos y los enlaces, y no arranca si en la carpeta hay una clave privada.
 - **Solo TLS 1.3**, con AWS-LC. Solo `GET` y `HEAD`.
-- **Estricto por defecto.** Las páginas solo cargan lo que sirve su propio sitio, sin nada incrustado. Para permitir WebAssembly y un servidor WebSocket, por ejemplo: `--csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://example.com:9443"`. Sustituye la política entera: la [guía](docs/GUIDE.es.md#3-permite-lo-que-necesita-tu-página) tiene una que conserva las demás protecciones.
+- **Estricto por defecto.** Las páginas solo cargan lo que sirve su propio sitio, sin nada incrustado. Para permitir WebAssembly y un servidor WebSocket, por ejemplo: `--csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://example.com:9443; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"`. Sustituye la política entera, así que conserva las cuatro últimas reglas: la [guía](docs/GUIDE.es.md#3-permite-lo-que-necesita-tu-página) lo explica.
 - **Límites.** 16 MiB por archivo, 16 KiB de cabeceras, 15 segundos para enviar una petición y 4.096 conexiones.
 
 ## Velocidad
@@ -60,7 +60,7 @@ let site = red_https.Site.load("public")?
 red_https.serve(site, red_https.Config { cert: move cert, key: move key, threads: 4 })?
 ```
 
-[`main.blood`](red_https/main.blood) es un ejemplo completo, y la [guía](docs/GUIDE.es.md#4-úsalo-desde-tu-programa) tiene lo que necesita otro proyecto para usarlo.
+[`main.blood`](red_https_cli/main.blood) es un ejemplo completo, y la [guía](docs/GUIDE.es.md#4-úsalo-desde-tu-programa) tiene lo que necesita otro proyecto para usarlo.
 
 ## Pruebas
 

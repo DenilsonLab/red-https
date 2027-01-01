@@ -9,7 +9,7 @@ A server of static files over HTTPS, written in [Blood](https://blood-lang.org).
 You need Blood 0.0.29, `clang` and `curl`. OpenSSL is only for the local certificate.
 
 ```bash
-blood build red_https.main --release -o out/red-https
+blood build red_https_cli.main --release -o out/red-https
 scripts/dev-cert.sh out/cert
 out/red-https --root public --cert out/cert/cert.pem --key out/cert/key.pem
 ```
@@ -32,7 +32,7 @@ The [guide](docs/GUIDE.md) goes step by step: your own site, the certificate, wh
 - **Fast.** The files are read once, and text is compressed once. Browsers that already have a file get a `304`.
 - **Only what you put there.** It serves the files it loaded at the start, so no path in a request touches the disk. It skips hidden files and links, and it refuses to start if the folder holds a private key.
 - **TLS 1.3 only**, with AWS-LC. Only `GET` and `HEAD`.
-- **Strict by default.** Pages can only load what their own site serves, with nothing inline. To allow WebAssembly and a WebSocket server, for example: `--csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://example.com:9443"`. It replaces the whole policy: the [guide](docs/GUIDE.md#3-allow-what-your-page-needs) has one that keeps the other protections.
+- **Strict by default.** Pages can only load what their own site serves, with nothing inline. To allow WebAssembly and a WebSocket server, for example: `--csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://example.com:9443; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"`. It replaces the whole policy, so keep the last four rules: the [guide](docs/GUIDE.md#3-allow-what-your-page-needs) explains it.
 - **Limits.** 16 MiB per file, 16 KiB of request headers, 15 seconds to send a request and 4,096 connections.
 
 ## Speed
@@ -60,7 +60,7 @@ let site = red_https.Site.load("public")?
 red_https.serve(site, red_https.Config { cert: move cert, key: move key, threads: 4 })?
 ```
 
-[`main.blood`](red_https/main.blood) is a complete example, and the [guide](docs/GUIDE.md#4-use-it-from-your-own-program) has what another project needs to use it.
+[`main.blood`](red_https_cli/main.blood) is a complete example, and the [guide](docs/GUIDE.md#4-use-it-from-your-own-program) has what another project needs to use it.
 
 ## Tests
 
